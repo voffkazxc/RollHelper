@@ -142,6 +142,8 @@ if ($iikoBridgeText -notmatch "_rollclub_point_dialogs\.is_known_find_point_dial
 
 $syncScriptPath = Join-Path $serverRoot "sync_rollclub_kitchens.py"
 Copy-Item -LiteralPath (Join-Path $repoRoot "brands\rollclub\server\sync_rollclub_kitchens.py") -Destination $syncScriptPath
+$syncZonesScriptPath = Join-Path $serverRoot "sync_rollclub_zones.py"
+Copy-Item -LiteralPath (Join-Path $repoRoot "brands\rollclub\server\sync_rollclub_zones.py") -Destination $syncZonesScriptPath
 $syncScriptText = [IO.File]::ReadAllText($syncScriptPath, [Text.Encoding]::UTF8)
 if ($syncScriptText -notmatch "ROLLHELPER_ROLLCLUB_USERDATA") {
     $syncScriptText = $syncScriptText -replace "import datetime as dt\r?\n", "import datetime as dt`r`nimport os`r`n"

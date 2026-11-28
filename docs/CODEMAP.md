@@ -128,7 +128,8 @@ Ctrl+F5 запускает отдельный пакет `rollclub-refund`. Он
 - разметка лаунчера: `%LOCALAPPDATA%\Programs\RollHelper\State\launcher-ui.json`;
 - лог лаунчера: `%LOCALAPPDATA%\RollHelper\Logs\launcher.log`.
 - рабочие настройки RollClub, включая координаты, PLU и горячие клавиши: `%LOCALAPPDATA%\Programs\RollHelper\UserData\rollclub\RkConfig.ini`;
-- карта WinAPI RollClub: `%LOCALAPPDATA%\Programs\RollHelper\UserData\rollclub\RkUiaMap.ini`.
+- карта WinAPI RollClub: `%LOCALAPPDATA%\Programs\RollHelper\UserData\rollclub\RkUiaMap.ini`;
+- карта зон RollClub, таблица сопоставления и статус синхронизации с Google My Maps: `%LOCALAPPDATA%\Programs\RollHelper\UserData\rollclub\zones.kml`, `zones_map.ini`, `zones_sync.json` (обновляется автоматически скриптом `sync_rollclub_zones.py` при старте RollClub и раз в 24 часа, а также кнопкой «Оновити карту з Google»).
 
 При первом запуске RollClub координаты и карта WinAPI автоматически восстанавливаются из наиболее полного предыдущего пакета. Файл `brands/rollclub/RkConfig.ini` внутри ZIP является только шаблоном значений по умолчанию. Все изменения из настроек записываются в `UserData`, поэтому обновление бренда не должно затирать настройку оператора.
 

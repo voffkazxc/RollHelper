@@ -1,5 +1,14 @@
 # RollHelper — статус проекту
 
+## 2026-11-28: автооновлення Google Карти зон (KML) та нова карта Києва/Дніпра, RollClub 0.1.76 / rollclub-zones 0.1.3
+
+- Додано штатний синхронізатор `brands/rollclub/server/sync_rollclub_zones.py`: завантажує актуальний KML із Google My Maps (`mid=15WdEIVaEGag5TQjRbTvrUDEghukpjSQ`), перевіряє валідність полігонів, зберігає бекап `zones.previous.kml` і додає нові зони в `UserData\rollclub\zones_map.ini` (UTF-16 LE BOM, без затирання наявних записів).
+- Автосинхронізація запускається неблокуюче через 5 секунд після старту RollClub і раз на 6 годин (з TTL 24 години в `zones_sync.json` та backoff 15 хв при помилці мережі). Попередня робоча карта при збоях мережі не затирається.
+- Додано ручне оновлення: кнопка «Оновити карту зон з Google (My Maps)» у Налаштуваннях RollClub та кнопка «Оновити карту з Google» у вікні доповнення `rollclub-zones`.
+- Оновлено вбудовані `zones.kml` (33 полігони) та `zones_map.ini` (`brands/rollclub/` і `modules/rollclub-zones/data/`): підхоплено нові зони Києва (`[Драгоманова] Зона стандарт`, `[Антонова] Зона стандарт`, `[Антонова] Зона 1/2 підвищеного часу` як `FAR`) та оновлені межі Дніпра.
+- Перевірки: синтаксис AHK v1 (`engine_rollclub.ahk`, `rollclub_zones.ahk`) = OK; 6 нових unit-тестів `tests/test_rollclub_zones_sync.py` + 29 профільних тестів RollClub пройдено; жива синхронізація в ізольованій тимчасовій папці завантажила 33 полігони (0 нерозпізнаних) та підтвердила 24-годинний кеш. Перевірка на реальному замовленні в Syrve виконується оператором після оновлення через лаунчер.
+- Захищено без змін: `rollhouse`, `rollhouse-report-load`, `rollclub-duty`, `rollclub-refund`, `rollclub-first-order-gunkan`, `rollclub-call-auto-accept`, `launcher`.
+
 ## 2026-11-14: карточка кухни и часы предзаказов, кандидат RollClub 0.1.75
 
 Таблица содержит отдельные колонки стоп-позиций и стопа цеха. Старый общий

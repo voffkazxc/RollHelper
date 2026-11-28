@@ -337,8 +337,11 @@ if (hkFinish != "") {
 }
 
 SetTimer, RollFocusWatcher, 300
-if (RcZonesModuleEnabled)
+if (RcZonesModuleEnabled) {
     SetTimer, RcKitchensBackgroundSync, 180000
+    SetTimer, RcZonesAutoSyncStart, -5000
+    SetTimer, RcZonesBackgroundSync, 21600000
+}
 
 FileAppend, % "[" A_Now "] AUTO_EXECUTE_DONE`n", %rcLogPath%
 return
@@ -1184,6 +1187,124 @@ RcKitchensSyncBlocked() {
         return 1
     return 0
 }
+
+RcZonesSyncScriptPath() {
+    return A_ScriptDir . "\..\server\sync_rollclub_zones.py"
+}
+
+RcZonesPythonExe() {
+    _py := A_ScriptDir . "\..\runtime\python\python.exe"
+    if FileExist(_py)
+        return _py
+    return "python"
+}
+
+RcLaunchZonesSyncAsync() {
+    global RcZonesModuleEnabled, rcLogPath
+    if (!RcZonesModuleEnabled)
+        return 0
+    _syncScript := RcZonesSyncScriptPath()
+    if !FileExist(_syncScript)
+        return 0
+    _pythonExe := RcZonesPythonExe()
+    _userDataDir := RcUserDataDir()
+    _serverDir := A_ScriptDir . "\..\server"
+    _cmd := """" . _pythonExe . """ """ . _syncScript . """ --quiet --user-data """ . _userDataDir . """"
+    Run, %_cmd%, %_serverDir%, Hide UseErrorLevel
+    if (rcLogPath != "")
+        FileAppend, % "[" A_Now "] ZONES_SYNC_ASYNC err=" ErrorLevel "`n", %rcLogPath%
+    return (ErrorLevel = 0)
+}
+
+RcReadZonesSyncSummary() {
+    _syncJson := RcUserDataDir() . "\zones_sync.json"
+    _st := "", _upd := "", _chk := "", _cnt := "", _add := "", _err := ""
+    if FileExist(_syncJson) {
+        FileRead, _raw, *P65001 %_syncJson%
+        if RegExMatch(_raw, """status""\s*:\s*""([^""]*)""", _mSt)
+            _st := _mSt1
+        if RegExMatch(_raw, """last_updated_local""\s*:\s*""([^""]*)""", _mUpd)
+            _upd := _mUpd1
+        if RegExMatch(_raw, """last_checked_local""\s*:\s*""([^""]*)""", _mChk)
+            _chk := _mChk1
+        if RegExMatch(_raw, """polygon_count""\s*:\s*(\d+)", _mCnt)
+            _cnt := _mCnt1
+        if RegExMatch(_raw, """added_mappings""\s*:\s*(\d+)", _mAdd)
+            _add := _mAdd1
+        if RegExMatch(_raw, """error""\s*:\s*""((?:[^""\\]|\\.)*)""", _mErr) {
+            _err := StrReplace(_mErr1, "\""", """")
+            _err := StrReplace(_err, "\\", "\")
+        }
+    }
+    return {status: _st, updated: _upd, checked: _chk, count: _cnt, added: _add, error: _err}
+}
+
+RcFormatZonesSyncHint() {
+    _s := RcReadZonesSyncSummary()
+    if (_s.status = "error" && _s.error != "")
+        return "Google Карта: помилка оновлення (діє попередня версія)"
+    if (_s.count != "" && _s.count + 0 > 0) {
+        _when := (_s.updated != "") ? _s.updated : _s.checked
+        if (_when != "")
+            return "Google Карта: " . _s.count . " зон, оновлено " . _when . " (авто раз на 24 год)"
+        return "Google Карта: " . _s.count . " зон (автооновлення раз на 24 год)"
+    }
+    return "Google Карта: автооновлення раз на 24 год"
+}
+
+RcZonesAutoSyncStart:
+    SetTimer, RcZonesAutoSyncStart, Off
+    if (!RcZonesModuleEnabled || RcKitchensSyncBlocked())
+        return
+    RcLaunchZonesSyncAsync()
+return
+
+RcZonesBackgroundSync:
+    if (!RcZonesModuleEnabled || RcKitchensSyncBlocked())
+        return
+    RcLaunchZonesSyncAsync()
+return
+
+RcSyncZonesGoogleNow:
+    if (RcKitchensSyncBlocked()) {
+        MsgBox, 262192, Зони доставки, Зараз іде активний сценарій.`nСпробуйте оновити карту після завершення пробиття.
+        return
+    }
+    _syncScript := RcZonesSyncScriptPath()
+    if !FileExist(_syncScript) {
+        MsgBox, 262192, Зони доставки, Не знайдено скрипт синхронізації карти (sync_rollclub_zones.py).
+        return
+    }
+    _pythonExe := RcZonesPythonExe()
+    _userDataDir := RcUserDataDir()
+    _serverDir := A_ScriptDir . "\..\server"
+    ToolTip, Оновлюю карту зон з Google My Maps...
+    _cmd := """" . _pythonExe . """ """ . _syncScript . """ --force --user-data """ . _userDataDir . """"
+    RunWait, %_cmd%, %_serverDir%, Hide UseErrorLevel
+    _syncExit := ErrorLevel
+    ToolTip
+    RcRefreshZonesModuleState()
+    _kmlPath := RcReadableRollclubDataPath("zones.kml")
+    if FileExist(_kmlPath) {
+        RcLoadKml(_kmlPath)
+        RcLoadZoneMap()
+    }
+    if WinExist("Налаштування RollClub") {
+        try GuiControl, Settings:, RcZonesSyncHintText, % RcFormatZonesSyncHint()
+    }
+    _sum := RcReadZonesSyncSummary()
+    if (_syncExit = 0 && _sum.status != "error") {
+        _cntTxt := (_sum.count != "" && _sum.count + 0 > 0) ? _sum.count : RcZones.MaxIndex()
+        if (_sum.status = "unchanged")
+            _msg := "Карта вже актуальна (змін у Google My Maps немає).`nПолігонів: " . _cntTxt
+        else
+            _msg := "Карту оновлено з Google My Maps.`nПолігонів: " . _cntTxt . "`nНова карта вже активна."
+        MsgBox, 262208, Зони доставки, %_msg%
+    } else {
+        _errTxt := (_sum.error != "") ? _sum.error : "перевірте доступ до інтернету або Google My Maps."
+        MsgBox, 262160, Зони доставки, % "Не вдалося оновити карту з Google.`nПричина: " . _errTxt . "`n`nПопередню робочу карту збережено."
+    }
+return
 
 RcFindKitchenFromText(text) {
     global Kitchens
@@ -3565,6 +3686,9 @@ OpenSettings:
     else
         Gui, Settings:Add, Button, x24 y318 w426 h30 gRcLoadKmlFile, 📁 Завантажити KML-файл зон
     Gui, Settings:Add, Button, x24 y354 w426 h30 gOpenKitchensEditor, 🏪 Редактор статусів кухонь (час, зони, стопи)
+    Gui, Settings:Add, Button, x24 y390 w426 h30 gRcSyncZonesGoogleNow, Оновити карту зон з Google (My Maps)
+    Gui, Settings:Font, s8 norm c%RhC_Muted%, %RhFontName%
+    Gui, Settings:Add, Text, x24 y426 w426 h24 vRcZonesSyncHintText, % RcFormatZonesSyncHint()
 
     ; ── Вкладка 2: Резервні координати (Приціли) ────────────
     Gui, Settings:Tab, 2

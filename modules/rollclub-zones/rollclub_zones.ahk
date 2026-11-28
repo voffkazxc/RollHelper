@@ -1,4 +1,4 @@
-#Requires AutoHotkey v1.1
+﻿#Requires AutoHotkey v1.1
 #NoEnv
 #SingleInstance Force
 SendMode Input
@@ -14,30 +14,66 @@ RcZonesShow() {
     global ZonesUserDir
 
     Gui, Zones:Destroy
-    Gui, Zones:+AlwaysOnTop +ToolWindow
+    Gui, Zones:+AlwaysOnTop +ToolWindow +OwnDialogs
     Gui, Zones:Color, F5F6F8
     Gui, Zones:Font, s10 bold c1F2937, Segoe UI
     Gui, Zones:Add, Text, x16 y14 w420 h24, Зони доставки RollClub
     Gui, Zones:Font, s8 norm c667085, Segoe UI
-    Gui, Zones:Add, Text, x16 y40 w470 h34, Дані зберігаються окремо від версії RollClub і не затираються при оновленні.
+    Gui, Zones:Add, Text, x16 y40 w488 h34, Дані зберігаються окремо від версії RollClub і не затираються при оновленні.
 
     status := RcZonesStatusText()
     Gui, Zones:Font, s9 norm c1F2937, Consolas
-    Gui, Zones:Add, Edit, x16 y82 w488 h130 ReadOnly -Wrap vZonesStatus, %status%
+    Gui, Zones:Add, Edit, x16 y82 w488 h148 ReadOnly -Wrap vZonesStatus, %status%
 
     Gui, Zones:Font, s9 bold c1F2937, Segoe UI
-    Gui, Zones:Add, Button, x16 y226 w150 h34 gRcZonesLoadKml, Завантажити KML
-    Gui, Zones:Add, Button, x176 y226 w150 h34 gRcZonesSyncGoogle, Синхронізувати Google
-    Gui, Zones:Add, Button, x336 y226 w168 h34 gRcZonesOpenFolder, Відкрити папку зон
-    Gui, Zones:Add, Button, x16 y272 w150 h34 gRcZonesOpenKitchens, Відкрити кухні
-    Gui, Zones:Add, Button, x176 y272 w150 h34 gRcZonesRefresh, Оновити статус
-    Gui, Zones:Add, Button, x336 y272 w168 h34 gRcZonesClose, Закрити
+    Gui, Zones:Add, Button, x16 y242 w156 h34 gRcZonesSyncMap, Оновити карту з Google
+    Gui, Zones:Add, Button, x182 y242 w156 h34 gRcZonesLoadKml, Завантажити KML
+    Gui, Zones:Add, Button, x348 y242 w156 h34 gRcZonesSyncGoogle, Оновити кухні
+    Gui, Zones:Add, Button, x16 y286 w156 h34 gRcZonesOpenFolder, Відкрити папку зон
+    Gui, Zones:Add, Button, x182 y286 w156 h34 gRcZonesOpenKitchens, Відкрити кухні
+    Gui, Zones:Add, Button, x348 y286 w156 h34 gRcZonesRefresh, Оновити статус
+    Gui, Zones:Add, Button, x348 y330 w156 h32 gRcZonesClose, Закрити
 
-    Gui, Zones:Show, w520 h326, Зони доставки RollClub
+    Gui, Zones:Show, w520 h378, Зони доставки RollClub
 }
 
 RcZonesRefresh:
     GuiControl, Zones:, ZonesStatus, % RcZonesStatusText()
+return
+
+RcZonesSyncMap:
+    global ZonesUserDir
+    serverDir := RcZonesFindRollclubServerDir()
+    if (serverDir = "") {
+        MsgBox, 262192, Зони доставки, Не знайшов встановлений RollClub або серверну папку.
+        return
+    }
+    syncScript := serverDir . "\sync_rollclub_zones.py"
+    if !FileExist(syncScript) {
+        MsgBox, 262192, Зони доставки, Оновіть RollClub у лаунчері до версії 0.1.76 або вище, щоб увімкнути оновлення карти з Google.
+        return
+    }
+    GuiControl, Zones:, ZonesStatus, Оновлюю карту зон з Google My Maps... Зачекайте.
+    EnvSet, ROLLHELPER_ROLLCLUB_USERDATA, %ZonesUserDir%
+    pythonExe := StrReplace(serverDir, "\server", "\runtime\python\python.exe")
+    if !FileExist(pythonExe)
+        pythonExe := "python"
+    syncCmd := """" . pythonExe . """ """ . syncScript . """ --force --user-data """ . ZonesUserDir . """"
+    RunWait, %syncCmd%, %serverDir%, Hide UseErrorLevel
+    syncExit := ErrorLevel
+    GuiControl, Zones:, ZonesStatus, % RcZonesStatusText()
+    summary := RcZonesReadSyncSummary()
+    if (syncExit = 0 && summary.status != "error") {
+        polyCount := (summary.count != "" && summary.count + 0 > 0) ? summary.count : RcZonesCountKml(ZonesUserDir . "\zones.kml")
+        if (summary.status = "unchanged")
+            msg := "Карта вже актуальна (змін у Google My Maps немає).`nПолігонів: " . polyCount
+        else
+            msg := "Карту оновлено з Google My Maps.`nПолігонів: " . polyCount . "`nRollClub підхопить карту автоматично на наступному замовленні."
+        MsgBox, 262208, Зони доставки, %msg%, 3
+    } else {
+        errText := (summary.error != "") ? summary.error : "перевірте інтернет або доступ до Google My Maps."
+        MsgBox, 262160, Зони доставки, % "Не вдалося оновити карту з Google.`nПричина: " . errText . "`n`nПопередню робочу карту збережено."
+    }
 return
 
 RcZonesLoadKml:
@@ -145,7 +181,45 @@ RcZonesStatusText() {
     out .= RcZonesFileLine("zones_map.ini", "Карта зон")
     out .= RcZonesFileLine("RkKitchens.ini", "Кухні")
     out .= RcZonesFileLine("RkPresets.txt", "Пресети")
+    out .= RcZonesGoogleStatusLine()
     return out
+}
+
+RcZonesReadSyncSummary() {
+    global ZonesUserDir
+    syncPath := ZonesUserDir . "\zones_sync.json"
+    st := "", upd := "", chk := "", cnt := "", err := ""
+    if FileExist(syncPath) {
+        FileRead, raw, *P65001 %syncPath%
+        if RegExMatch(raw, """status""\s*:\s*""([^""]*)""", mSt)
+            st := mSt1
+        if RegExMatch(raw, """last_updated_local""\s*:\s*""([^""]*)""", mUpd)
+            upd := mUpd1
+        if RegExMatch(raw, """last_checked_local""\s*:\s*""([^""]*)""", mChk)
+            chk := mChk1
+        if RegExMatch(raw, """polygon_count""\s*:\s*(\d+)", mCnt)
+            cnt := mCnt1
+        if RegExMatch(raw, """error""\s*:\s*""((?:[^""\\]|\\.)*)""", mErr) {
+            err := StrReplace(mErr1, "\""", """")
+            err := StrReplace(err, "\\", "\")
+        }
+    }
+    return {status: st, updated: upd, checked: chk, count: cnt, error: err}
+}
+
+RcZonesGoogleStatusLine() {
+    s := RcZonesReadSyncSummary()
+    if (s.status = "error" && s.error != "")
+        return "Google Карта: помилка оновлення (" . s.error . ")`r`n"
+    whenText := (s.updated != "") ? s.updated : s.checked
+    if (s.count != "" && s.count + 0 > 0) {
+        if (whenText != "")
+            return "Google Карта: " . s.count . " зон, оновлено " . whenText . " (авто раз на 24 год)`r`n"
+        return "Google Карта: " . s.count . " зон (автооновлення раз на 24 год)`r`n"
+    }
+    if (whenText != "")
+        return "Google Карта: перевірено " . whenText . " (авто раз на 24 год)`r`n"
+    return "Google Карта: автооновлення раз на 24 год`r`n"
 }
 
 RcZonesFileLine(fileName, label) {
@@ -168,9 +242,9 @@ RcZonesCountKml(path) {
         return 0
     pos := 1
     count := 0
-    while (pos := InStr(text, "<Placemark", false, pos)) {
+    while (pos := InStr(text, "<Polygon", false, pos)) {
         count += 1
-        pos += 10
+        pos += 8
     }
     return count
 }

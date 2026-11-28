@@ -126,6 +126,17 @@ class RollClubZoneVerificationTests(unittest.TestCase):
         self.assertIn("[Драгоманова] Драгоманова 38 (лівий берег)", zones_map_text)
         self.assertIn("Зона підвищеного часу проїзд Крива Липа 8", zones_map_text)
 
+    def test_zones_map_contains_2026_11_kyiv_zones(self):
+        for map_path in (
+            ENGINE_PATH.parent / "brands" / "rollclub" / "zones_map.ini",
+            ENGINE_PATH.parent / "modules" / "rollclub-zones" / "data" / "zones_map.ini",
+        ):
+            zones_map_text = map_path.read_text(encoding="utf-16")
+            self.assertIn("[Драгоманова] Зона стандарт (лівий берег)", zones_map_text)
+            self.assertIn("[Антонова] Зона стандарт (правий берег)", zones_map_text)
+            self.assertIn("[Антонова] Зона 1 підвищеного часу (правий берег)", zones_map_text)
+            self.assertIn("[Антонова] Зона 2 підвищеного часу (правий берег)", zones_map_text)
+
     def test_zone_name_normalization_strips_nbsp_and_newlines(self):
         self.assertIn("RcNormalizeZoneName(name)", self.source)
         self.assertIn(r'RegExReplace(name, "[\s\x{00A0}]+", " ")', self.source)
