@@ -427,6 +427,13 @@ class StandardDutyTests(unittest.TestCase):
         close_section = book[book.index("closedAt := 0"):]
         self.assertLess(close_section.index("оператор|operator"), close_section.index("RcDutyBgClearFilterSafe(hwnd, context)"))
 
+    def test_ctrl_tab_timeout_increased_and_transient_lag_recovers(self):
+        lib_text = (REPO_ROOT / "lib" / "RollClubDutyBackground.ahk").read_text(encoding="utf-8-sig")
+        self.assertEqual(lib_text.count('"UInt", 4500,'), 2)
+        self.assertIn("deadline := A_TickCount + 4000", lib_text)
+        self.assertIn("RcDutyBgRecoverDeliveryTab(hwnd, context)", lib_text)
+        self.assertIn("refresh_transient_lag", lib_text)
+
 
 if __name__ == "__main__":
     unittest.main()

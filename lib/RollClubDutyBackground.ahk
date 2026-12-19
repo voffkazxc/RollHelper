@@ -237,15 +237,15 @@ RcDutyBgCtrlTab(tabHwnd) {
     ; Keys.Control|Keys.Tab (0x20009) invokes the existing KeyDown handler
     ; synchronously without posting modifier messages or changing keyboard state.
     result := 0
-    if (!DllCall("SendMessageTimeoutW", "Ptr", tabHwnd, "UInt", 0x100, "Ptr", 0x20009, "Ptr", 0x000F0001, "UInt", 3, "UInt", 1500, "PtrP", result, "Ptr"))
+    if (!DllCall("SendMessageTimeoutW", "Ptr", tabHwnd, "UInt", 0x100, "Ptr", 0x20009, "Ptr", 0x000F0001, "UInt", 3, "UInt", 4500, "PtrP", result, "Ptr"))
         throw Exception("Syrve не підтвердив обробку Ctrl+Tab. Дежурство зупинено.")
-    if (!DllCall("SendMessageTimeoutW", "Ptr", tabHwnd, "UInt", 0x101, "Ptr", 0x20009, "Ptr", 0xC00F0001, "UInt", 3, "UInt", 1500, "PtrP", result, "Ptr"))
+    if (!DllCall("SendMessageTimeoutW", "Ptr", tabHwnd, "UInt", 0x101, "Ptr", 0x20009, "Ptr", 0xC00F0001, "UInt", 3, "UInt", 4500, "PtrP", result, "Ptr"))
         throw Exception("Syrve не підтвердив завершення Ctrl+Tab.")
     RcDutyBgLog("ctrl_tab_ack", "tab=" . tabHwnd . " mode=winforms_sync")
 }
 
 RcDutyBgAwaitTab(workspace, before, wantOriginal) {
-    deadline := A_TickCount + 1500
+    deadline := A_TickCount + 4000
     while (A_TickCount < deadline) {
         current := RcDutyBgTabSnapshot(workspace)
         if ((wantOriginal && current = before) || (!wantOriginal && current != before))
@@ -675,8 +675,32 @@ RcDutyBgBookConfirmed(hwnd, orderNo, ByRef bookedNo) {
     return RcDutyBgBookOrder(hwnd, context, orderNo, bookedNo, "&allow_order=" . orderNo)
 }
 
+RcDutyBgRecoverDeliveryTab(hwnd, context) {
+    if (RcDutyBgGridIsActive(context))
+        return true
+    try {
+        RcDutyBgWait(hwnd, 200)
+        if (RcDutyBgGridIsActive(context))
+            return true
+        recoveryTab := context.workspace.CurrentNativeWindowHandle
+        if (!recoveryTab || !DllCall("IsChild", "Ptr", hwnd, "Ptr", recoveryTab))
+            return false
+        RcDutyBgCtrlTab(recoveryTab)
+        deadline := A_TickCount + 1500
+        while (A_TickCount < deadline) {
+            if (RcDutyBgGridIsActive(context))
+                return true
+            RcDutyBgWait(hwnd, 50)
+        }
+    } catch {
+        return false
+    }
+    return RcDutyBgGridIsActive(context)
+}
+
 RcDutyBgCycle(hwnd, ByRef bookedNo) {
     global DUTY_STANDARD_ONLY, RcDutyBgWarn
+    static transientRefreshLag := 0
     RcDutyBgWarn := ""
     RcDutyBgCheck(hwnd)
     context := RcDutyBgAttach(hwnd)
@@ -686,7 +710,23 @@ RcDutyBgCycle(hwnd, ByRef bookedNo) {
         throw Exception("У Syrve відкрито підтвердження. Закрийте його перед дежурством.")
     if (!RcDutyBgGridIsActive(context))
         throw Exception("Відкрийте Доставки перед запуском дежурства. Інша вкладка не змінюється.")
-    RcDutyBgRefresh(hwnd, context.workspace)
+    try {
+        RcDutyBgRefresh(hwnd, context.workspace)
+        transientRefreshLag := 0
+    } catch refreshErr {
+        if (refreshErr.Message = "STOP")
+            throw refreshErr
+        if (InStr(refreshErr.Message, "Ctrl+Tab") || InStr(refreshErr.Message, "перехід вкладки")) {
+            transientRefreshLag++
+            RcDutyBgLog("refresh_transient_lag", "count=" . transientRefreshLag . " err=" . refreshErr.Message)
+            if (transientRefreshLag <= 2 && RcDutyBgRecoverDeliveryTab(hwnd, context))
+                return 0
+            transientRefreshLag := 0
+            throw refreshErr
+        }
+        transientRefreshLag := 0
+        throw refreshErr
+    }
     context := RcDutyBgAttach(hwnd)
     stdOnly := (DUTY_STANDARD_ONLY = "" ? 1 : DUTY_STANDARD_ONLY + 0)
     scanQuery := stdOnly ? ("&check_standard=1" . RcDutyBgSkipQuery()) : ""

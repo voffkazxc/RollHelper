@@ -1,5 +1,11 @@
 # RollHelper — статус проекту
 
+## 2026-12-19: збільшений таймаут Ctrl+Tab та відновлення при мікролагах Syrve, RollClub 0.1.79
+
+- У `lib/RollClubDutyBackground.ahk` збільшено таймаут `SendMessageTimeoutW` для фонового `Ctrl+Tab` з `1500` до `4500` мс та очікування зміни вкладки `RcDutyBgAwaitTab` з `1500` до `4000` мс.
+- Додано відновлення вкладки `Доставки` (`RcDutyBgRecoverDeliveryTab`) і допуск до 2 послідовних мікролагів Syrve (`refresh_transient_lag`): разове підвисання Syrve при автооновленні більше не вимикає `Ctrl+F4`.
+- Захищено без змін: `rollclub-duty` (0.1.2), `rollclub-zones` (0.1.3), `rollhouse*`, `rollclub-refund`, `rollclub-first-order-gunkan`, `rollclub-call-auto-accept`, `server/app.py`, `launcher` (0.1.74).
+
 ## 2026-12-19: фікси фонового Ctrl+F4 (Alt+Tab, фільтр, перевірка бронювання) та нерухомий бейдж, RollClub 0.1.78
 
 - Прибрано повторюваний `ToolTip` «очікую вільне замовлення», який кожні 1.5 с стрибав за курсором миші. Замість нього додано компактний наскрізний (click-through, `+E0x20`, `NA`) бейдж `DutyStatusBadgeWin` у правому верхньому куті екрана (`⏳ Ctrl+F4 · Стандарт`), який автоматично ховається при паузі/зупинці/баннерах.
