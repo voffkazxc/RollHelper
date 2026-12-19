@@ -111,7 +111,72 @@ class _BackgroundBridge:
         return self._bridge._find_by_id(control, automation_id, max_depth=max_depth)
 
 
-def read_kc_list_background(bridge, hwnd):
+def _parse_int_order_no(value):
+    import re
+    m = re.search(r"\d+", str(value or ""))
+    return int(m.group()) if m else 0
+
+
+def _resolve_duty_options(check_standard, skip_orders, allow_order):
+    req_args = None
+    if check_standard is None or skip_orders is None or allow_order is None:
+        try:
+            from flask import has_request_context, request
+            if has_request_context():
+                req_args = request.args
+        except Exception:
+            req_args = None
+
+    if check_standard is None:
+        raw_check = (req_args.get("check_standard", "") if req_args is not None else "")
+        check_standard = str(raw_check).strip().lower() in ("1", "true", "yes")
+    else:
+        check_standard = bool(check_standard)
+
+    if skip_orders is None:
+        raw_skip = (req_args.get("skip", "") if req_args is not None else "")
+        parsed_skip = set()
+        for part in str(raw_skip).split(","):
+            num = _parse_int_order_no(part.strip())
+            if num > 0:
+                parsed_skip.add(num)
+        skip_orders = parsed_skip
+    else:
+        skip_orders = {_parse_int_order_no(x) for x in skip_orders if _parse_int_order_no(x) > 0}
+
+    if allow_order is None:
+        raw_allow = (req_args.get("allow_order", "") if req_args is not None else "")
+        allow_order = _parse_int_order_no(raw_allow)
+    else:
+        allow_order = _parse_int_order_no(allow_order)
+
+    return check_standard, skip_orders, allow_order
+
+
+def _get_default_standard_evaluator():
+    try:
+        import rollclub_kc_duty_standard as std_mod
+        return std_mod.evaluate_delivery_standard
+    except ImportError:
+        import importlib.util
+        from pathlib import Path
+        mod_path = Path(__file__).with_name("rollclub_kc_duty_standard.py")
+        spec = importlib.util.spec_from_file_location("rollclub_kc_duty_standard", mod_path)
+        if spec is None or spec.loader is None:
+            return None
+        std_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(std_mod)
+        return std_mod.evaluate_delivery_standard
+
+
+def read_kc_list_background(
+    bridge,
+    hwnd,
+    check_standard=None,
+    skip_orders=None,
+    allow_order=None,
+    standard_evaluator=None,
+):
     """Read the specific Office HWND; never attach to the foreground program."""
     bridge._com_init()
     hwnd = int(hwnd)
@@ -132,7 +197,14 @@ def read_kc_list_background(bridge, hwnd):
             bridge._kc_background_reader = cache
         else:
             cache[2].window = window
-        result = read_kc_list(cache[2], background=True)
+        result = read_kc_list(
+            cache[2],
+            background=True,
+            check_standard=check_standard,
+            skip_orders=skip_orders,
+            allow_order=allow_order,
+            standard_evaluator=standard_evaluator,
+        )
         return dict(result, background_hwnd=hwnd)
     except Exception as error:
         bridge._kc_background_reader = None
@@ -140,10 +212,21 @@ def read_kc_list_background(bridge, hwnd):
         return {"ok": False, "background_hwnd": hwnd, "error": str(error)}
 
 
-def read_kc_list(bridge, brand="rollclub", background=False):
+def read_kc_list(
+    bridge,
+    brand="rollclub",
+    background=False,
+    check_standard=None,
+    skip_orders=None,
+    allow_order=None,
+    standard_evaluator=None,
+):
     """Read visible RollClub delivery rows using the original cached UIA flow."""
     import time
 
+    check_standard, skip_orders, allow_order = _resolve_duty_options(
+        check_standard, skip_orders, allow_order
+    )
     started_at = time.perf_counter()
     grid_ready_at = started_at
     bridge._com_init()
@@ -289,6 +372,8 @@ def read_kc_list(bridge, brand="rollclub", background=False):
     needed_columns = ("№", "Номер", "Комментарий", "Коментар", "Оператор", "Статус")
     rows = []
     take = None
+    candidates = []
+    skipped_count = 0
     busy_count = 0
     callback_count = 0
     new_client_count = 0
@@ -350,6 +435,14 @@ def read_kc_list(bridge, brand="rollclub", background=False):
                     col_key = "operator"
                 elif "статус" in name_lower or "стан" in name_lower or "status" in name_lower:
                     col_key = "status"
+                elif any(k in name_lower for k in ("точк", "подраздел", "підрозділ", "ресторан", "кухн", "point", "branch", "store", "terminal")):
+                    col_key = "point"
+                elif any(k in name_lower for k in ("тип заказ", "тип замов", "order type")):
+                    col_key = "order_type"
+                elif any(k in name_lower for k in ("режим обслуж", "способ достав", "спосіб достав", "service mode", "delivery type")):
+                    col_key = "service_mode"
+                elif "адрес" in name_lower or "address" in name_lower:
+                    col_key = "address"
 
                 _, value = _read_cell(cell)
                 if value:
@@ -388,6 +481,10 @@ def read_kc_list(bridge, brand="rollclub", background=False):
                 "comment": values.get("comment", ""),
                 "operator": values.get("operator", ""),
                 "status": values.get("status", ""),
+                "point": values.get("point", ""),
+                "order_type": values.get("order_type", ""),
+                "service_mode": values.get("service_mode", ""),
+                "address": values.get("address", ""),
             }
             rows.append(delivery)
 
@@ -463,6 +560,29 @@ def read_kc_list(bridge, brand="rollclub", background=False):
                 new_client_count += 1
             elif not delivery["no"]:
                 pass
+            elif allow_order > 0:
+                if _parse_int_order_no(delivery["no"]) == allow_order and take is None:
+                    take = delivery
+                    if cell_no_rect:
+                        take["click_x"] = int(cell_no_rect.xcenter())
+                        take["click_y"] = int(cell_no_rect.ycenter())
+                    elif first_row_x > 0:
+                        take["click_x"] = first_row_x
+                        take["click_y"] = first_row_y
+                    if not background:
+                        break
+            elif check_standard:
+                num = _parse_int_order_no(delivery["no"])
+                if num in skip_orders:
+                    skipped_count += 1
+                else:
+                    if cell_no_rect:
+                        delivery["click_x"] = int(cell_no_rect.xcenter())
+                        delivery["click_y"] = int(cell_no_rect.ycenter())
+                    elif first_row_x > 0:
+                        delivery["click_x"] = first_row_x
+                        delivery["click_y"] = first_row_y
+                    candidates.append(delivery)
             elif take is None:
                 take = delivery
                 if cell_no_rect:
@@ -476,9 +596,63 @@ def read_kc_list(bridge, brand="rollclub", background=False):
         except Exception:
             continue
 
+    warn = None
+    if check_standard and allow_order == 0 and take is None and candidates:
+        evaluator = standard_evaluator if standard_evaluator is not None else _get_default_standard_evaluator()
+        budget = {"remaining": 2}
+        first_warn = None
+        for cand in candidates:
+            try:
+                if evaluator is None:
+                    verdict = {
+                        "status": "uncertain",
+                        "kitchen": "",
+                        "mode": "Доставка",
+                        "table": "Немає модуля перевірки",
+                        "reason": "Модуль rollclub_kc_duty_standard не завантажено",
+                    }
+                else:
+                    verdict = evaluator(cand, geocode_budget=budget)
+            except Exception as eval_err:
+                verdict = {
+                    "status": "uncertain",
+                    "kitchen": "",
+                    "mode": "Доставка",
+                    "table": "Помилка перевірки",
+                    "reason": str(eval_err),
+                }
+            if verdict.get("status") == "standard":
+                take = cand
+                take["standard_verdict"] = verdict
+                break
+            if first_warn is None:
+                first_warn = (cand, verdict)
+        if take is None and first_warn is not None:
+            warn_cand, warn_verdict = first_warn
+            warn_no_val = _parse_int_order_no(warn_cand.get("no"))
+            warn_kitchen = str(warn_verdict.get("kitchen") or "")
+            warn_mode = str(warn_verdict.get("mode") or "")
+            warn_status = str(warn_verdict.get("status") or "uncertain")
+            warn_table = str(warn_verdict.get("table") or "")
+            warn_address = str(warn_cand.get("address") or "")
+            warn_reason = str(warn_verdict.get("reason") or "")
+            detail_parts = [p for p in (warn_kitchen, warn_mode, warn_table) if p]
+            warn = {
+                "no": warn_no_val,
+                "kitchen": warn_kitchen,
+                "mode": warn_mode,
+                "status": warn_status,
+                "table": warn_table,
+                "address": warn_address,
+                "detail": " · ".join(detail_parts),
+                "reason": warn_reason,
+            }
+
     reason = ""
     if take is None:
-        if rows and not any(row["no"] for row in rows):
+        if warn is not None:
+            reason = "очікує підтвердження (не стандарт): №%d (%s)" % (warn["no"], warn["detail"])
+        elif rows and not any(row["no"] for row in rows):
             reason = "рядки знайдені, але значення клітинок не прочитані"
         else:
             reason = (
@@ -492,10 +666,20 @@ def read_kc_list(bridge, brand="rollclub", background=False):
                     cancelled_count,
                 )
             )
+            if skipped_count:
+                reason += ", пропущено %d" % skipped_count
 
     info_str = ""
     if take:
         info_str = "TAKE: №%s (op='%s', st='%s', comm='%s')" % (take.get("no"), take.get("operator"), take.get("status"), take.get("comment"))
+    elif warn:
+        info_str = "WARN: №%s (status='%s', kitchen='%s', mode='%s', table='%s')" % (
+            warn["no"],
+            warn["status"],
+            warn["kitchen"],
+            warn["mode"],
+            warn["table"],
+        )
     elif rows:
         info_str = "NO_TAKE: first=%s" % (", ".join("№%s[%s]" % (r.get("no"), r.get("operator") or "free") for r in rows[:3]))
     else:
@@ -516,12 +700,7 @@ def read_kc_list(bridge, brand="rollclub", background=False):
             info_str,
         )
     )
-    clean_take_no = 0
-    if take and take.get("no"):
-        import re
-        m = re.search(r"\d+", str(take["no"]))
-        if m:
-            clean_take_no = int(m.group())
+    clean_take_no = _parse_int_order_no(take.get("no")) if (take and take.get("no")) else 0
 
     return {
         "ok": True,
@@ -530,6 +709,14 @@ def read_kc_list(bridge, brand="rollclub", background=False):
         "take": take,
         "reason": reason,
         "take_no": clean_take_no,
+        "warn_no": warn["no"] if warn else 0,
+        "warn_kitchen": warn["kitchen"] if warn else "",
+        "warn_mode": warn["mode"] if warn else "",
+        "warn_status": warn["status"] if warn else "",
+        "warn_table": warn["table"] if warn else "",
+        "warn_address": warn["address"] if warn else "",
+        "warn_detail": warn["detail"] if warn else "",
+        "warn_reason": warn["reason"] if warn else "",
         "filter_x": filter_x,
         "filter_y": filter_y,
         "first_row_x": first_row_x,

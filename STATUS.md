@@ -1,5 +1,17 @@
 # RollHelper — статус проекту
 
+## 2026-12-19: пріоритет замовлень «Стандарт» у Ctrl+F4 та попередження про нестандарт, RollClub 0.1.77
+
+- Додано модуль `brands/rollclub/server/rollclub_kc_duty_standard.py` (stdlib Python): перевіряє придатність замовлення за таблицею `RkKitchens.ini` (тільки час доставки/самовивозу = «Стандарт», без `StopList`/`StopWorkshop`).
+- Передзамовлення (`Тип заказа = Передзамовлення`) вважаються придатними автоматично навіть при завантаженій кухні.
+- Швидке визначення без HTTP: за призначеною `Точка` або за містом з `Адрес`, коли всі кухні міста погоджуються. Для змішаних міст (наприклад, Харків) і кухонь із різним статусом Центр/Дальня адреса кешовано геокодується через Nominatim (до 2 запитів за скан, TTL 30 хв / 5 хв) та звіряється з локальними `zones.kml` + `zones_map.ini`.
+- У `rollclub_kc_legacy.py` додано читання колонок `Точка`, `Тип заказа`, `Режим обслуживания`, `Адрес` та параметри `check_standard`, `skip`, `allow_order` (через `flask.request.args` без змін `server/app.py`).
+- У `lib/RollClubDutyBackground.ahk` та `engine_rollclub.ahk` додано:
+  - пріоритетне авто-бронювання першого замовлення «Стандарт» (або передзамовлення);
+  - попереджувальний банер `DutyWarnBannerWin` (`beep_future.wav`) для нестандартних або невизначених замовлень із кнопками **«✔ Взяти цей»** (безпечне бронювання через `allow_order`), **«⏭ Пропустити»** (дефолт, додає № в `RcDutySkippedOrders` на поточну сесію Ctrl+F4 і продовжує пошук), **«✖ Зупинити»**;
+  - налаштування `Main / DutyStandardOnly` (увімкнено за замовчуванням) на вкладці 2 Налаштувань RollClub.
+- Захищено без змін: `rollclub-duty` (0.1.2), `rollclub-zones` (0.1.3), `rollhouse*`, `rollclub-refund`, `rollclub-first-order-gunkan`, `rollclub-call-auto-accept`, `launcher` (0.1.74).
+
 ## 2026-11-28: автооновлення Google Карти зон (KML) та нова карта Києва/Дніпра, RollClub 0.1.76 / rollclub-zones 0.1.3
 
 - Додано штатний синхронізатор `brands/rollclub/server/sync_rollclub_zones.py`: завантажує актуальний KML із Google My Maps (`mid=15WdEIVaEGag5TQjRbTvrUDEghukpjSQ`), перевіряє валідність полігонів, зберігає бекап `zones.previous.kml` і додає нові зони в `UserData\rollclub\zones_map.ini` (UTF-16 LE BOM, без затирання наявних записів).

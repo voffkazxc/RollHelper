@@ -160,6 +160,7 @@ IniRead, rowY,     %ConfigPath%, Targets, RowY,     0
 
 ; Рубильники
 IniRead, CHECK_POINT_ENABLED, %ConfigPath%, Main, CheckPoint, 1
+IniRead, DUTY_STANDARD_ONLY,  %ConfigPath%, Main, DutyStandardOnly, 1
 ; У старих конфігураціях подарунки залишаються доступними. У пакеті RollClub
 ; цей перемикач вимкнено, бо акція завершилась.
 IniRead, RC_GIFTS_ENABLED, %ConfigPath%, Features, Gifts, 1
@@ -318,6 +319,8 @@ global rhPunchBusy := 0   ; 1 = зараз іде пробиття/PLU; F4/KC н
 global kcStop      := 0   ; F4-стоп: сигнал негайно перервати поточний захід
 global kcLastNo    := ""  ; останній помічений № (щоб не дублювати звук)
 global kcPaused    := 0   ; пауза монітора: чекаємо Ctrl+Enter оператора
+global RcDutySkippedOrders := {}
+global RcDutyBgWarn := ""
 global RcZonesOk   := 0   ; 1 = KML завантажено
 global RcZonesDataStamp := ""
 global RcZoneBoundaryWarnMeters := 100
@@ -3018,10 +3021,14 @@ return
 KcStopDuty:
     RcDutyBgGeneration++
     Gui, DutyBanner:Destroy
+    Gui, DutyWarnBanner:Destroy
     ; будь-яка РУЧНА дія оператора (тільда/F1/F2/F3/Enter/Ctrl+Enter) → вимкнути дежурство + вікно "оператор працює".
     ; _inDutyTake=1 → викликано самим дежурством під час взяття, НЕ гасимо і вікно НЕ ставимо.
-    if (!_inDutyTake)
+    if (!_inDutyTake) {
         _punchUntil := A_TickCount + 12000     ; 12с оператор працює руками → дежурство/пошук не лізуть
+        RcDutySkippedOrders := {}
+        RcDutyBgWarn := ""
+    }
     if (dutyOn && !_inDutyTake)
     {
         dutyOn := 0
@@ -3035,6 +3042,11 @@ return
 KcDutyToggle:
     RcDutyBgGeneration++
     OpCoord_Event("DutyScanning", "toggle", "KcDutyToggle", "was_dutyOn=" . dutyOn . ";punchBusy=" . rhPunchBusy . ";inDutyTake=" . _inDutyTake)
+    if WinExist("DutyWarnBannerWin")
+    {
+        GoSub, DutyWarnStop
+        return
+    }
     if WinExist("DutyContinueBannerWin")
     {
         GoSub, DutyContinueSearch
@@ -3063,12 +3075,17 @@ KcDutyToggle:
     {
         kcStop := 0
         kcTook := 0
+        RcDutySkippedOrders := {}
+        RcDutyBgWarn := ""
         ToolTip, ⏳ Дежурю по заказах... (Ctrl+F4 — стоп)
         SetTimer, KcDutyTick, 1500
     }
     else
     {
         Gui, DutyBanner:Destroy
+        Gui, DutyWarnBanner:Destroy
+        RcDutySkippedOrders := {}
+        RcDutyBgWarn := ""
         kcStop := 1                 ; перервати захід, що вже виконується
         SetTimer, KcDutyTick, Off
         ToolTip, Дежурство ВИМКНЕНО
@@ -3206,6 +3223,14 @@ KcMonitor:
                     _rcDutyBgBanner := 1
                     GoSub, ShowDutyContinueBanner
                     _rcDutyBgBanner := 0
+                } else if (_bgResult = 2) {
+                    dutyOn := 0
+                    kcPaused := 1
+                    kcTook := 0
+                    SetTimer, KcDutyTick, Off
+                    SetTimer, KcMonitor, Off
+                    RcPlaySound("future")
+                    SetTimer, ShowDutyWarnBanner, -10
                 } else {
                     ToolTip, Ctrl+F4: фонове дежурство — очікую вільне замовлення
                     SetTimer, RemoveToolTip, -1500
@@ -3585,6 +3610,9 @@ return
 DutyStopSearch:
     RcDutyBgGeneration++
     Gui, DutyBanner:Destroy
+    Gui, DutyWarnBanner:Destroy
+    RcDutySkippedOrders := {}
+    RcDutyBgWarn := ""
     dutyOn := 0
     kcStop := 1
     kcPaused := 1
@@ -3592,6 +3620,131 @@ DutyStopSearch:
     ToolTip, Дежурство зупинено
     SetTimer, RemoveToolTip, -2000
 return
+
+ShowDutyWarnBanner:
+    if (!IsObject(RcDutyBgWarn) || !RcDutyBgWarn.no)
+        return
+    Gui, DutyBanner:Destroy
+    Gui, DutyWarnBanner:Destroy
+    Gui, DutyWarnBanner:+AlwaysOnTop -Caption +ToolWindow +Border
+    Gui, DutyWarnBanner:Color, 1E293B, FFFFFF
+    _wTitle := (RcDutyBgWarn.status = "non_standard")
+        ? ("⚠️ НЕ СТАНДАРТ — ЗАМОВЛЕННЯ №" . RcDutyBgWarn.no)
+        : ("⚠️ НЕ ВИЗНАЧЕНО — ЗАМОВЛЕННЯ №" . RcDutyBgWarn.no)
+    _wInfo := RcDutyBgWarn.detail
+    if (_wInfo = "")
+        _wInfo := (RcDutyBgWarn.kitchen != "" ? RcDutyBgWarn.kitchen . " · " : "") . RcDutyBgWarn.mode . (RcDutyBgWarn.table != "" ? " · " . RcDutyBgWarn.table : "")
+    _wSub := (RcDutyBgWarn.address != "") ? RcDutyBgWarn.address : RcDutyBgWarn.reason
+    if (StrLen(_wSub) > 78)
+        _wSub := SubStr(_wSub, 1, 75) . "..."
+    Gui, DutyWarnBanner:Font, s11 bold cF59E0B, Segoe UI
+    Gui, DutyWarnBanner:Add, Text, x15 y12 w490 Center, %_wTitle%
+    Gui, DutyWarnBanner:Font, s9 bold cF8FAFC, Segoe UI
+    Gui, DutyWarnBanner:Add, Text, x15 y38 w490 Center, %_wInfo%
+    Gui, DutyWarnBanner:Font, s8 norm cCBD5E1, Segoe UI
+    Gui, DutyWarnBanner:Add, Text, x15 y58 w490 Center, %_wSub%
+    Gui, DutyWarnBanner:Font, s10 bold, Segoe UI
+    Gui, DutyWarnBanner:Add, Button, x18 y86 w155 h36 gDutyWarnTake, ✔ Взяти цей
+    Gui, DutyWarnBanner:Add, Button, x182 y86 w175 h36 Default gDutyWarnSkip, ⏭ Пропустити
+    Gui, DutyWarnBanner:Font, s9 norm, Segoe UI
+    Gui, DutyWarnBanner:Add, Button, x366 y86 w136 h36 gDutyWarnStop, ✖ Зупинити
+    _wX := (A_ScreenWidth - 520) // 2
+    Gui, DutyWarnBanner:Show, x%_wX% y70 w520 h136 NA, DutyWarnBannerWin
+return
+
+DutyWarnTake:
+    if (!IsObject(RcDutyBgWarn) || !RcDutyBgWarn.no) {
+        Gui, DutyWarnBanner:Destroy
+        return
+    }
+    if (rhPunchBusy || _inDutyTake || kcBusy) {
+        ToolTip, Ctrl+F4: зачекайте завершення поточної дії
+        SetTimer, RemoveToolTip, -2000
+        return
+    }
+    _wOrderNo := RcDutyBgWarn.no + 0
+    _wHwnd := RcDutyBgWarn.hwnd
+    if (!_wHwnd || !DllCall("IsWindow", "Ptr", _wHwnd))
+        _wHwnd := RcDutyBgHwnd()
+    Gui, DutyWarnBanner:Destroy
+    if (_wHwnd <= 0) {
+        ToolTip, Ctrl+F4: вікно Syrve Office не знайдено
+        SetTimer, RemoveToolTip, -4000
+        return
+    }
+    WinGet, _wState, MinMax, ahk_id %_wHwnd%
+    RcDutyBgWasMinimized := (_wState = -1)
+    RcDutyBgGeneration++
+    RcDutyBgRunGeneration := RcDutyBgGeneration
+    dutyOn := 1
+    kcStop := 0
+    kcPaused := 0
+    kcBusy := 1
+    _wBookedNo := 0
+    ToolTip, % "Ctrl+F4: бронюю замовлення №" . _wOrderNo . "..."
+    try {
+        _wRes := RcDutyBgBookConfirmed(_wHwnd, _wOrderNo, _wBookedNo)
+        if (_wRes = 1) {
+            RcDutyBgWarn := ""
+            dutyOn := 0
+            kcPaused := 1
+            kcTook := 1
+            SetTimer, KcDutyTick, Off
+            SetTimer, KcMonitor, Off
+            lastBookedNo := _wBookedNo
+            RcPlaySound("ok")
+            _rcDutyBgBanner := 1
+            GoSub, ShowDutyContinueBanner
+            _rcDutyBgBanner := 0
+        }
+    } catch _wError {
+        if (RcDutyBgRunGeneration = RcDutyBgGeneration) {
+            dutyOn := 0
+            kcStop := 1
+            kcPaused := 1
+            SetTimer, KcDutyTick, Off
+            SetTimer, KcMonitor, Off
+        }
+        RcDutyBgLog("warn_take_failed", "order=" . _wOrderNo . " err=" . _wError.Message)
+        if (_wError.Message != "STOP") {
+            ToolTip, % "Ctrl+F4: " . _wError.Message
+            SetTimer, RemoveToolTip, -8000
+        }
+    }
+    kcBusy := 0
+return
+
+DutyWarnSkip:
+    if (IsObject(RcDutyBgWarn) && RcDutyBgWarn.no + 0 > 0) {
+        if (!IsObject(RcDutySkippedOrders))
+            RcDutySkippedOrders := {}
+        RcDutySkippedOrders[RcDutyBgWarn.no + 0] := 1
+        RcDutyBgLog("warn_skipped", "order=" . (RcDutyBgWarn.no + 0))
+    }
+    RcDutyBgWarn := ""
+    Gui, DutyWarnBanner:Destroy
+    GoSub, DutyContinueSearch
+return
+
+DutyWarnStop:
+    RcDutyBgGeneration++
+    Gui, DutyWarnBanner:Destroy
+    RcDutySkippedOrders := {}
+    RcDutyBgWarn := ""
+    dutyOn := 0
+    kcStop := 1
+    kcPaused := 1
+    SetTimer, KcDutyTick, Off
+    ToolTip, Дежурство зупинено
+    SetTimer, RemoveToolTip, -2000
+return
+
+#IfWinActive DutyWarnBannerWin
+Space::GoSub, DutyWarnSkip
+Enter::GoSub, DutyWarnSkip
+NumpadEnter::GoSub, DutyWarnSkip
+Esc::GoSub, DutyWarnStop
+#IfWinActive
 
 #IfWinActive DutyContinueBannerWin
 Space::GoSub, DutyContinueSearch
@@ -3750,6 +3903,9 @@ OpenSettings:
         Gui, Settings:Add, Button, x24 y348 w208 h28 gSetPoiskTarget vBtnPoisk, %_cTxt%
         _cTxt := RcFormatCoordBtn("Ctrl+F4: Рядок", rowX, rowY)
         Gui, Settings:Add, Button, x242 y348 w208 h28 gSetRowTarget vBtnRow, %_cTxt%
+        _stdChk := DUTY_STANDARD_ONLY ? "Checked" : ""
+        Gui, Settings:Font, s8 norm c%RhC_Text%, %RhFontName%
+        Gui, Settings:Add, Checkbox, x24 y386 w426 h24 vNewDutyStandardOnly %_stdChk%, Ctrl+F4: пріоритет «Стандарт» по таблиці (попереджати про нестандарт)
     }
 
     ; ── Вкладка 3: PLU-коди оператора ─────────────────────────
@@ -3828,6 +3984,10 @@ SaveSettings:
 
     CHECK_POINT_ENABLED := NewCheckPoint
     IniWrite, %NewCheckPoint%, %ConfigPath%, Main, CheckPoint
+    if (Module_IsEnabled("duty")) {
+        DUTY_STANDARD_ONLY := NewDutyStandardOnly ? 1 : 0
+        IniWrite, %DUTY_STANDARD_ONLY%, %ConfigPath%, Main, DutyStandardOnly
+    }
     IniWrite, %NewSticksNorm%, %ConfigPath%, PLU, SticksNorm
     IniWrite, %NewSticksEdu%,  %ConfigPath%, PLU, SticksEdu
     IniWrite, %NewUtensils%,   %ConfigPath%, PLU, Utensils

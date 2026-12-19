@@ -28,6 +28,7 @@ SOURCE_FILES = {
     "RollHelper/engine_rollclub.ahk": "engine_rollclub.ahk",
     "RollHelper/lib/RollClubDutyBackground.ahk": "lib/RollClubDutyBackground.ahk",
     "server/rollclub_kc_legacy.py": "brands/rollclub/server/rollclub_kc_legacy.py",
+    "server/rollclub_kc_duty_standard.py": "brands/rollclub/server/rollclub_kc_duty_standard.py",
 }
 
 
@@ -90,6 +91,7 @@ def build(args):
             replacements["server/app.py"] = app.replace(READ_CALL, BACKGROUND_CALL).encode("utf-8")
         compile(replacements["server/app.py"], "app.py", "exec")
         compile(replacements["server/rollclub_kc_legacy.py"], "rollclub_kc_legacy.py", "exec")
+        compile(replacements["server/rollclub_kc_duty_standard.py"], "rollclub_kc_duty_standard.py", "exec")
         compile(replacements["server/sync_rollclub_kitchens.py"], "sync_rollclub_kitchens.py", "exec")
         compile(replacements["server/sync_rollclub_zones.py"], "sync_rollclub_zones.py", "exec")
         package = json.loads(old.read("package.json"))

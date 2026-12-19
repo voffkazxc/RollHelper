@@ -424,13 +424,13 @@ RcDutyBgFilter(hwnd, context, value) {
     RcDutyBgLog("filter_applied", "number=" . value . " editor=" . editorHwnd)
 }
 
-RcDutyBgRead(hwnd) {
+RcDutyBgRead(hwnd, extraQuery := "") {
     global RH_SERVER
     hwnd := RcDutyBgHandleNumber(hwnd)
     RcDutyBgCheck(hwnd)
     ; Async HTTP keeps Ctrl+F4/manual hotkeys responsive during a cold UIA read.
     request := ComObjCreate("WinHttp.WinHttpRequest.5.1")
-    request.Open("GET", RH_SERVER . "/api/iiko/kc-list?background_hwnd=" . hwnd, true)
+    request.Open("GET", RH_SERVER . "/api/iiko/kc-list?background_hwnd=" . hwnd . extraQuery, true)
     request.SetProxy(1)
     request.SetTimeouts(1500, 1500, 12000, 12000)
     request.Send()
@@ -460,6 +460,60 @@ RcDutyBgNumber(response, key) {
     return match1 + 0
 }
 
+RcDutyBgString(response, key) {
+    if (!RegExMatch(response, """" . key . """\s*:\s*""((?:[^""\\]|\\.)*)""", match))
+        return ""
+    raw := match1
+    out := ""
+    pos := 1
+    len := StrLen(raw)
+    while (pos <= len) {
+        ch := SubStr(raw, pos, 1)
+        if (ch = "\" && pos < len) {
+            nxt := SubStr(raw, pos + 1, 1)
+            if (nxt = """" || nxt = "\" || nxt = "/") {
+                out .= nxt
+                pos += 2
+                continue
+            } else if (nxt = "n") {
+                out .= "`n"
+                pos += 2
+                continue
+            } else if (nxt = "r") {
+                out .= "`r"
+                pos += 2
+                continue
+            } else if (nxt = "t") {
+                out .= "`t"
+                pos += 2
+                continue
+            } else if (nxt = "u" && pos + 5 <= len) {
+                hex := SubStr(raw, pos + 2, 4)
+                if RegExMatch(hex, "^[0-9A-Fa-f]{4}$") {
+                    out .= Chr("0x" . hex)
+                    pos += 6
+                    continue
+                }
+            }
+        }
+        out .= ch
+        pos += 1
+    }
+    return out
+}
+
+RcDutyBgSkipQuery() {
+    global RcDutySkippedOrders
+    if (!IsObject(RcDutySkippedOrders))
+        return ""
+    csv := ""
+    for orderNo, flag in RcDutySkippedOrders {
+        if (flag && orderNo + 0 > 0)
+            csv .= (csv != "" ? "," : "") . (orderNo + 0)
+    }
+    return (csv != "") ? ("&skip=" . csv) : ""
+}
+
 RcDutyBgConflict(hwnd) {
     WinGet, targetPid, PID, ahk_id %hwnd%
     WinGet, dialogs, List, ahk_class #32770 ahk_pid %targetPid%
@@ -483,33 +537,18 @@ RcDutyBgRejectConflict(dialog) {
     return false
 }
 
-RcDutyBgCycle(hwnd, ByRef bookedNo) {
+RcDutyBgBookOrder(hwnd, context, orderNo, ByRef bookedNo, verifyQuery := "") {
     global IikoDriver_UiaInstance
-    RcDutyBgCheck(hwnd)
-    context := RcDutyBgAttach(hwnd)
-    if IsObject(RcDutyBgWorkspaceElement(context, "DeliveryOrderEditControl"))
-        throw Exception("У Syrve відкрита картка. Закрийте її перед дежурством.")
-    if (RcDutyBgConflict(hwnd))
-        throw Exception("У Syrve відкрито підтвердження. Закрийте його перед дежурством.")
-    if (!RcDutyBgGridIsActive(context))
-        throw Exception("Відкрийте Доставки перед запуском дежурства. Інша вкладка не змінюється.")
-    RcDutyBgRefresh(hwnd, context.workspace)
-    context := RcDutyBgAttach(hwnd)
-    response := RcDutyBgRead(hwnd)
-    orderNo := RcDutyBgNumber(response, "take_no")
-    RcDutyBgLog("scan", "hwnd=" . hwnd . " take_no=" . orderNo)
-    if (!orderNo)
-        return 0
     RcDutyBgFilter(hwnd, context, orderNo)
     ; Preserve the original filter-and-verify barrier before opening anything.
     deadline := A_TickCount + 2500
     while (A_TickCount < deadline) {
-        response := RcDutyBgRead(hwnd)
+        response := RcDutyBgRead(hwnd, verifyQuery)
         if (RcDutyBgNumber(response, "count") = 1 && RcDutyBgNumber(response, "take_no") = orderNo)
             break
         RcDutyBgWait(hwnd, 150)
     }
-    response := RcDutyBgRead(hwnd)
+    response := RcDutyBgRead(hwnd, verifyQuery)
     if (RcDutyBgNumber(response, "count") != 1 || RcDutyBgNumber(response, "take_no") != orderNo)
     {
         RcDutyBgFilter(hwnd, context, "")
@@ -582,4 +621,55 @@ RcDutyBgCycle(hwnd, ByRef bookedNo) {
         }
     }
     throw Exception("Бронювання №" . orderNo . " не підтверджено в таблиці. Перевірте Syrve.")
+}
+
+RcDutyBgBookConfirmed(hwnd, orderNo, ByRef bookedNo) {
+    RcDutyBgCheck(hwnd)
+    context := RcDutyBgAttach(hwnd)
+    if IsObject(RcDutyBgWorkspaceElement(context, "DeliveryOrderEditControl"))
+        throw Exception("У Syrve відкрита картка. Закрийте її перед бронюванням.")
+    if (RcDutyBgConflict(hwnd))
+        throw Exception("У Syrve відкрито підтвердження. Закрийте його перед бронюванням.")
+    if (!RcDutyBgGridIsActive(context))
+        throw Exception("Відкрийте вкладку Доставки перед бронюванням.")
+    RcDutyBgRefresh(hwnd, context.workspace)
+    context := RcDutyBgAttach(hwnd)
+    return RcDutyBgBookOrder(hwnd, context, orderNo, bookedNo, "&allow_order=" . orderNo)
+}
+
+RcDutyBgCycle(hwnd, ByRef bookedNo) {
+    global DUTY_STANDARD_ONLY, RcDutyBgWarn
+    RcDutyBgWarn := ""
+    RcDutyBgCheck(hwnd)
+    context := RcDutyBgAttach(hwnd)
+    if IsObject(RcDutyBgWorkspaceElement(context, "DeliveryOrderEditControl"))
+        throw Exception("У Syrve відкрита картка. Закрийте її перед дежурством.")
+    if (RcDutyBgConflict(hwnd))
+        throw Exception("У Syrve відкрито підтвердження. Закрийте його перед дежурством.")
+    if (!RcDutyBgGridIsActive(context))
+        throw Exception("Відкрийте Доставки перед запуском дежурства. Інша вкладка не змінюється.")
+    RcDutyBgRefresh(hwnd, context.workspace)
+    context := RcDutyBgAttach(hwnd)
+    stdOnly := (DUTY_STANDARD_ONLY = "" ? 1 : DUTY_STANDARD_ONLY + 0)
+    scanQuery := stdOnly ? ("&check_standard=1" . RcDutyBgSkipQuery()) : ""
+    response := RcDutyBgRead(hwnd, scanQuery)
+    orderNo := RcDutyBgNumber(response, "take_no")
+    warnNo := stdOnly ? RcDutyBgNumber(response, "warn_no") : 0
+    RcDutyBgLog("scan", "hwnd=" . hwnd . " take_no=" . orderNo . " warn_no=" . warnNo . " std_only=" . stdOnly)
+    if (orderNo > 0)
+        return RcDutyBgBookOrder(hwnd, context, orderNo, bookedNo, "&allow_order=" . orderNo)
+    if (warnNo > 0) {
+        RcDutyBgWarn := {no: warnNo
+            , kitchen: RcDutyBgString(response, "warn_kitchen")
+            , mode: RcDutyBgString(response, "warn_mode")
+            , status: RcDutyBgString(response, "warn_status")
+            , table: RcDutyBgString(response, "warn_table")
+            , address: RcDutyBgString(response, "warn_address")
+            , detail: RcDutyBgString(response, "warn_detail")
+            , reason: RcDutyBgString(response, "warn_reason")
+            , hwnd: hwnd}
+        RcDutyBgLog("warn_candidate", "order=" . warnNo . " status=" . RcDutyBgWarn.status . " detail=" . RcDutyBgWarn.detail)
+        return 2
+    }
+    return 0
 }

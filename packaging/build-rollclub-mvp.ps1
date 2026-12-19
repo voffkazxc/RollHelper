@@ -109,6 +109,7 @@ Copy-Item -LiteralPath (Join-Path $sourceServer "static") -Destination $serverRo
 # RollClub duty keeps the proven pre-launcher UIA reader. It is intentionally
 # brand-local so changes for RollHouse cannot alter F4 behaviour again.
 Copy-Item -LiteralPath (Join-Path $repoRoot "brands\rollclub\server\rollclub_kc_legacy.py") -Destination $serverRoot
+Copy-Item -LiteralPath (Join-Path $repoRoot "brands\rollclub\server\rollclub_kc_duty_standard.py") -Destination $serverRoot
 Copy-Item -LiteralPath (Join-Path $repoRoot "brands\rollclub\server\rollclub_point_dialogs.py") -Destination $serverRoot
 $serverAppPath = Join-Path $serverRoot "app.py"
 $serverAppText = [IO.File]::ReadAllText($serverAppPath, [Text.Encoding]::UTF8)
