@@ -326,6 +326,26 @@ RcDutyBgMouseMessage(controlHwnd, point, doubleClick := false) {
     }
 }
 
+RcDutyBgWaitModifiersFree(hwnd, timeoutMs := 700) {
+    deadline := A_TickCount + timeoutMs
+    while (A_TickCount < deadline) {
+        if (!GetKeyState("Alt", "P") && !GetKeyState("Ctrl", "P") && !GetKeyState("Shift", "P"))
+            return true
+        RcDutyBgWait(hwnd, 30)
+    }
+    return false
+}
+
+RcDutyBgClearFilterSafe(hwnd, context) {
+    try {
+        RcDutyBgFilter(hwnd, context, "")
+        return true
+    } catch clearErr {
+        RcDutyBgLog("filter_clear_failed", clearErr.Message)
+        return false
+    }
+}
+
 RcDutyBgOpenRow(hwnd, grid, cell, expectedNumber) {
     RcDutyBgCheck(hwnd)
     gridHwnd := grid.CurrentNativeWindowHandle
@@ -342,6 +362,7 @@ RcDutyBgOpenRow(hwnd, grid, cell, expectedNumber) {
     RcDutyBgWait(hwnd, 150)
     if (RcDutyBgValue(cell) != expectedNumber)
         throw Exception("Рядок замовлення змінився після вибору.")
+    RcDutyBgWaitModifiersFree(hwnd)
     previousDelay := A_KeyDelay, previousDuration := A_KeyDuration
     try {
         RcDutyBgCheck(hwnd)
@@ -417,6 +438,7 @@ RcDutyBgFilter(hwnd, context, value) {
     ControlSetText,, %value%, ahk_id %editorHwnd%
     if (ErrorLevel)
         throw Exception("Не вдалося змінити фільтр номера.")
+    RcDutyBgWaitModifiersFree(hwnd)
     ControlSend, ahk_parent, {Enter}, ahk_id %editorHwnd%
     if (ErrorLevel)
         throw Exception("Не вдалося застосувати фільтр номера.")
@@ -551,7 +573,9 @@ RcDutyBgBookOrder(hwnd, context, orderNo, ByRef bookedNo, verifyQuery := "") {
     response := RcDutyBgRead(hwnd, verifyQuery)
     if (RcDutyBgNumber(response, "count") != 1 || RcDutyBgNumber(response, "take_no") != orderNo)
     {
-        RcDutyBgFilter(hwnd, context, "")
+        RcDutyBgClearFilterSafe(hwnd, context)
+        if (RcDutyBgNumber(response, "count") = 1 && RcDutyBgNumber(response, "take_no") = 0)
+            throw Exception("Замовлення №" . orderNo . " вже зайняв інший оператор або воно недоступне.")
         throw Exception("Список не звузився до потрібного номера. Замовлення не відкриваю.")
     }
     target := RcDutyBgRow(context.panel, orderNo)
@@ -569,6 +593,8 @@ RcDutyBgBookOrder(hwnd, context, orderNo, ByRef bookedNo, verifyQuery := "") {
         if (dialog) {
             rejected := RcDutyBgRejectConflict(dialog)
             RcDutyBgLog("operator_conflict", "order=" . orderNo . " rejected=" . rejected)
+            try RcDutyBgWait(hwnd, 150)
+            RcDutyBgClearFilterSafe(hwnd, context)
             throw Exception("Замовлення зайняв інший оператор. Дежурство зупинено.")
         }
         card := RcDutyBgWorkspaceElement(context, "DeliveryOrderEditControl")
@@ -578,7 +604,7 @@ RcDutyBgBookOrder(hwnd, context, orderNo, ByRef bookedNo, verifyQuery := "") {
     }
     if (!IsObject(card)) {
         RcDutyBgLog("card_timeout", "order=" . orderNo)
-        RcDutyBgFilter(hwnd, context, "")
+        RcDutyBgClearFilterSafe(hwnd, context)
         throw Exception("Відкриття картки не підтверджено. Перевірте Syrve.")
     }
     ; Give the operator-conflict dialog the same grace period as the legacy path.
@@ -588,6 +614,8 @@ RcDutyBgBookOrder(hwnd, context, orderNo, ByRef bookedNo, verifyQuery := "") {
         if (dialog := RcDutyBgConflict(hwnd)) {
             rejected := RcDutyBgRejectConflict(dialog)
             RcDutyBgLog("operator_conflict", "order=" . orderNo . " rejected=" . rejected)
+            try RcDutyBgWait(hwnd, 150)
+            RcDutyBgClearFilterSafe(hwnd, context)
             throw Exception("Замовлення зайняв інший оператор. Дежурство зупинено.")
         }
     }
@@ -598,28 +626,38 @@ RcDutyBgBookOrder(hwnd, context, orderNo, ByRef bookedNo, verifyQuery := "") {
     RcDutyBgLog("closing", "order=" . orderNo . " hwnd=" . hwnd)
     if (!IsObject(close) || !RcDutyBgInvoke(close))
         throw Exception("Не вдалося закрити картку через UIA. Перевірте Syrve.")
-    deadline := A_TickCount + 3500
-    filterCleared := false
+    deadline := A_TickCount + 4000
+    closedAt := 0
+    refreshedOnce := false
     while (A_TickCount < deadline) {
         RcDutyBgWait(hwnd, 100)
         if (!IsObject(RcDutyBgWorkspaceElement(context, "DeliveryOrderEditControl"))) {
-            if (!filterCleared) {
-                RcDutyBgFilter(hwnd, context, "")
-                filterCleared := true
-                RcDutyBgLog("filter_cleared", "order=" . orderNo)
-            }
+            if (!closedAt)
+                closedAt := A_TickCount
+            ; Verify the Operator column while the grid is still filtered to this 1 order
+            ; so it cannot disappear off-screen before verification.
             target := RcDutyBgRow(context.panel, orderNo)
             if (IsObject(target)) {
                 for _, cell in target.row.FindAllBy("TrueCondition", 2) {
                     if (RegExMatch(cell.CurrentName, "i)^(оператор|operator)") && RcDutyBgValue(cell) != "") {
+                        RcDutyBgClearFilterSafe(hwnd, context)
+                        RcDutyBgLog("filter_cleared", "order=" . orderNo)
                         bookedNo := orderNo
                         RcDutyBgLog("booked_verified", "order=" . orderNo)
                         return 1
                     }
                 }
             }
+            if (!refreshedOnce && (A_TickCount - closedAt) >= 1500) {
+                refreshedOnce := true
+                try {
+                    RcDutyBgRefresh(hwnd, context.workspace)
+                    context := RcDutyBgAttach(hwnd)
+                }
+            }
         }
     }
+    RcDutyBgClearFilterSafe(hwnd, context)
     throw Exception("Бронювання №" . orderNo . " не підтверджено в таблиці. Перевірте Syrve.")
 }
 

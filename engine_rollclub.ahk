@@ -3022,6 +3022,7 @@ KcStopDuty:
     RcDutyBgGeneration++
     Gui, DutyBanner:Destroy
     Gui, DutyWarnBanner:Destroy
+    GoSub, RcDutyBadgeHide
     ; будь-яка РУЧНА дія оператора (тільда/F1/F2/F3/Enter/Ctrl+Enter) → вимкнути дежурство + вікно "оператор працює".
     ; _inDutyTake=1 → викликано самим дежурством під час взяття, НЕ гасимо і вікно НЕ ставимо.
     if (!_inDutyTake) {
@@ -3077,19 +3078,21 @@ KcDutyToggle:
         kcTook := 0
         RcDutySkippedOrders := {}
         RcDutyBgWarn := ""
-        ToolTip, ⏳ Дежурю по заказах... (Ctrl+F4 — стоп)
+        ToolTip
+        GoSub, RcDutyBadgeShow
         SetTimer, KcDutyTick, 1500
     }
     else
     {
         Gui, DutyBanner:Destroy
         Gui, DutyWarnBanner:Destroy
+        GoSub, RcDutyBadgeHide
         RcDutySkippedOrders := {}
         RcDutyBgWarn := ""
         kcStop := 1                 ; перервати захід, що вже виконується
         SetTimer, KcDutyTick, Off
         ToolTip, Дежурство ВИМКНЕНО
-        SetTimer, RemoveToolTip, -3000
+        SetTimer, RemoveToolTip, -2000
     }
 return
 
@@ -3218,6 +3221,7 @@ KcMonitor:
                     kcTook := 1
                     SetTimer, KcDutyTick, Off
                     SetTimer, KcMonitor, Off
+                    SetTimer, RcDutyBadgeHide, -10
                     lastBookedNo := _bgBookedNo
                     RcPlaySound("ok")
                     _rcDutyBgBanner := 1
@@ -3229,11 +3233,11 @@ KcMonitor:
                     kcTook := 0
                     SetTimer, KcDutyTick, Off
                     SetTimer, KcMonitor, Off
+                    SetTimer, RcDutyBadgeHide, -10
                     RcPlaySound("future")
                     SetTimer, ShowDutyWarnBanner, -10
                 } else {
-                    ToolTip, Ctrl+F4: фонове дежурство — очікую вільне замовлення
-                    SetTimer, RemoveToolTip, -1500
+                    ; Fixed corner badge stays visible without chasing the mouse cursor.
                 }
             } catch _bgError {
                 ; A stop/start or manual action invalidates this old HTTP read.
@@ -3243,6 +3247,7 @@ KcMonitor:
                     kcStop := 1
                     SetTimer, KcDutyTick, Off
                     SetTimer, KcMonitor, Off
+                    SetTimer, RcDutyBadgeHide, -10
                 }
                 RcDutyBgLog("stopped", _bgError.Message)
                 if (_bgError.Message != "STOP") {
@@ -3572,6 +3577,7 @@ KcMonitor:
 return
 
 ShowDutyContinueBanner:
+    GoSub, RcDutyBadgeHide
     Gui, DutyBanner:Destroy
     Gui, DutyBanner:+AlwaysOnTop -Caption +ToolWindow +Border
     Gui, DutyBanner:Color, 1E293B, FFFFFF
@@ -3597,8 +3603,8 @@ DutyContinueSearch:
     kcStop := 0
     kcPaused := 0
     kcTook := 0
-    ToolTip, ⏳ Продовжую пошук наступного замовлення... (Ctrl+F4 — стоп)
-    SetTimer, RemoveToolTip, -2500
+    ToolTip
+    GoSub, RcDutyBadgeShow
     SetTimer, KcDutyTick, 1500
     SetTimer, KcDutyTickOnce, -200
 return
@@ -3611,6 +3617,7 @@ DutyStopSearch:
     RcDutyBgGeneration++
     Gui, DutyBanner:Destroy
     Gui, DutyWarnBanner:Destroy
+    GoSub, RcDutyBadgeHide
     RcDutySkippedOrders := {}
     RcDutyBgWarn := ""
     dutyOn := 0
@@ -3621,9 +3628,29 @@ DutyStopSearch:
     SetTimer, RemoveToolTip, -2000
 return
 
+RcDutyBadgeShow:
+    Gui, DutyBadge:Destroy
+    _dbTxt := DUTY_STANDARD_ONLY ? "⏳ Ctrl+F4 · Стандарт" : "⏳ Ctrl+F4"
+    _dbW := DUTY_STANDARD_ONLY ? 148 : 92
+    Gui, DutyBadge:+AlwaysOnTop -Caption +ToolWindow +Border +E0x20
+    Gui, DutyBadge:Color, 1E293B, FFFFFF
+    Gui, DutyBadge:Margin, 0, 0
+    Gui, DutyBadge:Font, s9 bold c10B981, Segoe UI
+    Gui, DutyBadge:Add, Text, x0 y0 w%_dbW% h26 Center +0x200, %_dbTxt%
+    SysGet, _dbWa, MonitorWorkArea
+    _dbX := _dbWaRight - _dbW - 14
+    _dbY := _dbWaTop + 10
+    Gui, DutyBadge:Show, x%_dbX% y%_dbY% w%_dbW% h26 NA, DutyStatusBadgeWin
+return
+
+RcDutyBadgeHide:
+    Gui, DutyBadge:Destroy
+return
+
 ShowDutyWarnBanner:
     if (!IsObject(RcDutyBgWarn) || !RcDutyBgWarn.no)
         return
+    GoSub, RcDutyBadgeHide
     Gui, DutyBanner:Destroy
     Gui, DutyWarnBanner:Destroy
     Gui, DutyWarnBanner:+AlwaysOnTop -Caption +ToolWindow +Border
@@ -3698,6 +3725,7 @@ DutyWarnTake:
             _rcDutyBgBanner := 0
         }
     } catch _wError {
+        RcDutyBgWarn := ""
         if (RcDutyBgRunGeneration = RcDutyBgGeneration) {
             dutyOn := 0
             kcStop := 1
@@ -3705,6 +3733,7 @@ DutyWarnTake:
             SetTimer, KcDutyTick, Off
             SetTimer, KcMonitor, Off
         }
+        GoSub, RcDutyBadgeHide
         RcDutyBgLog("warn_take_failed", "order=" . _wOrderNo . " err=" . _wError.Message)
         if (_wError.Message != "STOP") {
             ToolTip, % "Ctrl+F4: " . _wError.Message
@@ -3729,6 +3758,7 @@ return
 DutyWarnStop:
     RcDutyBgGeneration++
     Gui, DutyWarnBanner:Destroy
+    GoSub, RcDutyBadgeHide
     RcDutySkippedOrders := {}
     RcDutyBgWarn := ""
     dutyOn := 0

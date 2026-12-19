@@ -393,6 +393,40 @@ class StandardDutyTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout.decode("utf-8", "replace"))
         self.assertIn(b"PASS", res.stdout)
 
+    def test_clean_address_strips_post_street_suffixes(self):
+        self.assertEqual(
+            STD.clean_address_for_geocode("Харьков, Гвардейцев-Широнинцев улица, 79А, под. 2", "Харків"),
+            "Гвардейцев-Широнинцев, 79А",
+        )
+        self.assertEqual(
+            STD.clean_address_for_geocode("Одеса, Валентини Терешкової вул., 8 А", "Одеса"),
+            "Валентини Терешкової, 8 А",
+        )
+        self.assertEqual(
+            STD.clean_address_for_geocode("Київ, Чоколівський бул., 40, кв. 12", "Київ"),
+            "Чоколівський, 40",
+        )
+
+    def test_duty_badge_replaces_cursor_tooltip(self):
+        engine_text = (REPO_ROOT / "engine_rollclub.ahk").read_text(encoding="utf-8-sig")
+        self.assertNotIn("ToolTip, Ctrl+F4: фонове дежурство — очікую вільне замовлення", engine_text)
+        self.assertIn("RcDutyBadgeShow:", engine_text)
+        self.assertIn("RcDutyBadgeHide:", engine_text)
+        self.assertIn("+E0x20", engine_text)
+        self.assertIn("DutyStatusBadgeWin", engine_text)
+
+    def test_background_duty_waits_modifiers_and_verifies_before_clear(self):
+        lib_text = (REPO_ROOT / "lib" / "RollClubDutyBackground.ahk").read_text(encoding="utf-8-sig")
+        self.assertIn("RcDutyBgWaitModifiersFree(hwnd, timeoutMs := 700)", lib_text)
+        self.assertEqual(lib_text.count("RcDutyBgWaitModifiersFree(hwnd)"), 2)
+        self.assertIn("RcDutyBgClearFilterSafe(hwnd, context)", lib_text)
+        book = lib_text[lib_text.index("RcDutyBgBookOrder("):lib_text.index("RcDutyBgBookConfirmed(")]
+        self.assertGreaterEqual(book.count("RcDutyBgClearFilterSafe(hwnd, context)"), 4)
+        self.assertLess(book.index("booked_verified"), book.index("return 1"))
+        # Operator check must appear before clearing filter inside the post-close loop
+        close_section = book[book.index("closedAt := 0"):]
+        self.assertLess(close_section.index("оператор|operator"), close_section.index("RcDutyBgClearFilterSafe(hwnd, context)"))
+
 
 if __name__ == "__main__":
     unittest.main()
